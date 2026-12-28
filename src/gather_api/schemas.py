@@ -126,3 +126,26 @@ class PollResponse(BaseModel):
 
 class PollDetailResponse(PollResponse):
     options: list[PollOptionResponse]
+
+
+class PollAnswerCreate(BaseModel):
+    person_id: int
+    option_id: int
+
+
+class PollOptionResult(BaseModel):
+    option_id: int
+    label: str
+    votes: int
+    people: list[str]
+
+
+class PollResultsResponse(BaseModel):
+    poll_id: int
+    question: str
+    status: str
+    total_recipients: int
+    responded: int
+    awaiting: int
+    options: list[PollOptionResult]
+    awaiting_people: list[str]
