@@ -12,7 +12,16 @@ from gather_api.auth import (
 )
 from pydantic import BaseModel, Field
 from gather_api.database import get_db
-from gather_api.models import User, Person,Ministry,MinistryMember,Poll,PollOption,PollRecipient
+from gather_api.models import (
+    User,
+    Person,
+    Ministry,
+    MinistryMember,
+    Poll,
+    PollOption,
+    PollRecipient,
+    PollResponse as PollResponseModel,
+)
 from gather_api.schemas import (
     UserCreate,
     UserResponse,
@@ -28,11 +37,14 @@ from gather_api.schemas import (
     MinistryMemberUpdate,
     MinistryMemberResponse,
     PollCreate,
-    PollOptionResponse,
     PollResponse,
     PollDetailResponse,
+    PollAnswerCreate,
+    PollOptionResult,
+    PollResultsResponse,
 )
 
+from datetime import datetime, timezone
 
 class InvalidPhoneNumber(Exception):
     """Raised when a phone number is invalid."""
@@ -841,3 +853,171 @@ def close_poll(
     db.refresh(poll)
 
     return poll
+
+
+# =========================
+# POLL RESPONSES & RESULTS
+# =========================
+
+@app.post("/polls/{poll_id}/responses", status_code=status.HTTP_201_CREATED)
+def submit_poll_response(
+    poll_id: int,
+    response: PollAnswerCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    poll = db.query(Poll).filter(Poll.id == poll_id).first()
+
+    if poll is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Poll not found",
+        )
+
+    ministry = db.query(Ministry).filter(
+        Ministry.id == poll.ministry_id
+    ).first()
+
+    check_ministry_access(ministry, current_user)
+
+    if poll.status == "closed":
+        raise HTTPException(
+            status_code=409,
+            detail="This poll is closed",
+        )
+
+    recipient = db.query(PollRecipient).filter(
+        PollRecipient.poll_id == poll_id,
+        PollRecipient.person_id == response.person_id,
+    ).first()
+
+    if recipient is None:
+        raise HTTPException(
+            status_code=422,
+            detail="This person is not a recipient of this poll",
+        )
+
+    option = db.query(PollOption).filter(
+        PollOption.id == response.option_id,
+        PollOption.poll_id == poll_id,
+    ).first()
+
+    if option is None:
+        raise HTTPException(
+            status_code=422,
+            detail="This option does not belong to this poll",
+        )
+
+    existing_response = db.query(PollResponseModel).filter(
+        PollResponseModel.poll_id == poll_id,
+        PollResponseModel.person_id == response.person_id,
+    ).first()
+
+    if existing_response:
+        existing_response.option_id = response.option_id
+        existing_response.responded_at = datetime.now(timezone.utc)
+        message = "Response updated successfully"
+    else:
+        new_response = PollResponseModel(
+            poll_id=poll_id,
+            person_id=response.person_id,
+            option_id=response.option_id,
+        )
+        db.add(new_response)
+        message = "Response recorded successfully"
+
+    db.commit()
+
+    return {"message": message}
+
+
+@app.get(
+    "/polls/{poll_id}/results",
+    response_model=PollResultsResponse,
+)
+def get_poll_results(
+    poll_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    poll = db.query(Poll).filter(Poll.id == poll_id).first()
+
+    if poll is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Poll not found",
+        )
+
+    ministry = db.query(Ministry).filter(
+        Ministry.id == poll.ministry_id
+    ).first()
+
+    check_ministry_access(ministry, current_user)
+
+    recipients = db.query(PollRecipient).filter(
+        PollRecipient.poll_id == poll_id
+    ).all()
+
+    responses = db.query(PollResponseModel).filter(
+        PollResponseModel.poll_id == poll_id
+    ).all()
+
+    options = db.query(PollOption).filter(
+        PollOption.poll_id == poll_id
+    ).order_by(PollOption.sort_order).all()
+
+    response_by_person = {
+        item.person_id: item for item in responses
+    }
+
+    option_results = []
+
+    for option in options:
+        people_who_voted = []
+
+        for recipient in recipients:
+            person_response = response_by_person.get(
+                recipient.person_id
+            )
+
+            if (
+                person_response
+                and person_response.option_id == option.id
+            ):
+                person = db.query(Person).filter(
+                    Person.id == recipient.person_id
+                ).first()
+
+                if person:
+                    people_who_voted.append(person.name)
+
+        option_results.append(
+            PollOptionResult(
+                option_id=option.id,
+                label=option.label,
+                votes=len(people_who_voted),
+                people=people_who_voted,
+            )
+        )
+
+    awaiting_people = []
+
+    for recipient in recipients:
+        if recipient.person_id not in response_by_person:
+            person = db.query(Person).filter(
+                Person.id == recipient.person_id
+            ).first()
+
+            if person:
+                awaiting_people.append(person.name)
+
+    return PollResultsResponse(
+        poll_id=poll.id,
+        question=poll.question,
+        status=poll.status,
+        total_recipients=len(recipients),
+        responded=len(responses),
+        awaiting=len(recipients) - len(responses),
+        options=option_results,
+        awaiting_people=awaiting_people,
+    )
