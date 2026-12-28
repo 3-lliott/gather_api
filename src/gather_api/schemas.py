@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from datetime import datetime
+
 
 class UserCreate(BaseModel):
     email: str
@@ -49,4 +51,51 @@ class PersonUpdate(BaseModel):
     )
     phone: str | None = None
     status: Literal["active", "inactive"] | None = None
-    
+
+class MinistryCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    description: str | None = None
+    leader_user_id: int
+
+
+class MinistryUpdate(BaseModel):
+    name: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=100,
+    )
+    description: str | None = None
+    leader_user_id: int | None = None
+
+
+class MinistryResponse(BaseModel):
+    id: int
+    name: str
+    description: str | None
+    leader_user_id: int
+
+    model_config = {"from_attributes": True}
+
+
+class MinistryMemberCreate(BaseModel):
+    person_id: int
+    ministry_role: str = Field(min_length=2, max_length=50)
+
+
+class MinistryMemberUpdate(BaseModel):
+    ministry_role: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=50,
+    )
+    is_active: bool | None = None
+
+
+class MinistryMemberResponse(BaseModel):
+    ministry_id: int
+    person_id: int
+    ministry_role: str
+    is_active: bool
+    joined_at: datetime
+
+    model_config = {"from_attributes": True}

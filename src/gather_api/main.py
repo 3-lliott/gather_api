@@ -12,7 +12,7 @@ from gather_api.auth import (
 )
 from pydantic import BaseModel, Field
 from gather_api.database import get_db
-from gather_api.models import User, Person
+from gather_api.models import User, Person,Ministry,MinistryMember
 from gather_api.schemas import (
     UserCreate,
     UserResponse,
@@ -21,6 +21,12 @@ from gather_api.schemas import (
     PersonCreate,
     PersonResponse,
     PersonUpdate,
+    MinistryCreate,
+    MinistryUpdate,
+    MinistryResponse,
+    MinistryMemberCreate,
+    MinistryMemberUpdate,
+    MinistryMemberResponse,
 )
 
 
@@ -42,7 +48,23 @@ def normalize_phone(phone: str) -> str:
 
     raise InvalidPhoneNumber("Invalid Nigerian phone number")
 
+def check_ministry_access(
+    ministry: Ministry,
+    current_user: User,
+):
+    if current_user.role == "admin":
+        return
 
+    if (
+        current_user.role == "ministry_leader"
+        and ministry.leader_user_id == current_user.id
+    ):
+        return
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="You do not have permission to access this ministry",
+    )
 
 app = FastAPI()
 
@@ -308,3 +330,51 @@ def update_person(
     db.refresh(person)
 
     return person
+
+@app.post(
+    "/ministries",
+    response_model=MinistryResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_ministry(
+    ministry_data: MinistryCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators can create ministries",
+        )
+
+    leader = db.query(User).filter(
+        User.id == ministry_data.leader_user_id
+    ).first()
+
+    if leader is None or leader.role != "ministry_leader":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A valid ministry leader is required",
+        )
+
+    existing_ministry = db.query(Ministry).filter(
+        Ministry.name == ministry_data.name
+    ).first()
+
+    if existing_ministry:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ministry name already exists",
+        )
+
+    new_ministry = Ministry(
+        name=ministry_data.name,
+        description=ministry_data.description,
+        leader_user_id=ministry_data.leader_user_id,
+    )
+
+    db.add(new_ministry)
+    db.commit()
+    db.refresh(new_ministry)
+
+    return new_ministry
