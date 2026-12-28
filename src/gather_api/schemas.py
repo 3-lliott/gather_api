@@ -99,3 +99,30 @@ class MinistryMemberResponse(BaseModel):
     joined_at: datetime
 
     model_config = {"from_attributes": True}
+
+class PollCreate(BaseModel):
+    question: str = Field(min_length=5, max_length=500)
+    options: list[str] = Field(min_length=2, max_length=5)
+
+
+class PollOptionResponse(BaseModel):
+    id: int
+    label: str
+    sort_order: int
+
+    model_config = {"from_attributes": True}
+
+
+class PollResponse(BaseModel):
+    id: int
+    ministry_id: int
+    question: str
+    status: str
+    created_by: int
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class PollDetailResponse(PollResponse):
+    options: list[PollOptionResponse]

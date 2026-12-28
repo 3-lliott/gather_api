@@ -12,7 +12,7 @@ from gather_api.auth import (
 )
 from pydantic import BaseModel, Field
 from gather_api.database import get_db
-from gather_api.models import User, Person,Ministry,MinistryMember
+from gather_api.models import User, Person,Ministry,MinistryMember,Poll,PollOption,PollRecipient
 from gather_api.schemas import (
     UserCreate,
     UserResponse,
@@ -27,6 +27,10 @@ from gather_api.schemas import (
     MinistryMemberCreate,
     MinistryMemberUpdate,
     MinistryMemberResponse,
+    PollCreate,
+    PollOptionResponse,
+    PollResponse,
+    PollDetailResponse,
 )
 
 
@@ -378,3 +382,462 @@ def create_ministry(
     db.refresh(new_ministry)
 
     return new_ministry
+
+@app.get("/ministries", response_model=list[MinistryResponse])
+def get_ministries(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    query = db.query(Ministry)
+
+    if current_user.role == "ministry_leader":
+        query = query.filter(
+            Ministry.leader_user_id == current_user.id
+        )
+    elif current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions",
+        )
+
+    return query.order_by(Ministry.id).all()
+
+@app.get(
+    "/ministries/{ministry_id}",
+    response_model=MinistryResponse,
+)
+def get_ministry(
+    ministry_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ministry = db.query(Ministry).filter(
+        Ministry.id == ministry_id
+    ).first()
+
+    if ministry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ministry not found",
+        )
+
+    check_ministry_access(ministry, current_user)
+
+    return ministry
+
+@app.patch(
+    "/ministries/{ministry_id}",
+    response_model=MinistryResponse,
+)
+def update_ministry(
+    ministry_id: int,
+    ministry_data: MinistryUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ministry = db.query(Ministry).filter(
+        Ministry.id == ministry_id
+    ).first()
+
+    if ministry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ministry not found",
+        )
+
+    check_ministry_access(ministry, current_user)
+
+    update_data = ministry_data.model_dump(exclude_unset=True)
+
+    if not update_data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No update data provided",
+        )
+
+    if any(value is None for value in update_data.values()):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Update fields cannot be null",
+        )
+
+    if "leader_user_id" in update_data:
+        if current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only administrators can change ministry leaders",
+            )
+
+        leader = db.query(User).filter(
+            User.id == update_data["leader_user_id"]
+        ).first()
+
+        if leader is None or leader.role != "ministry_leader":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A valid ministry leader is required",
+            )
+
+    if "name" in update_data:
+        existing_ministry = db.query(Ministry).filter(
+            Ministry.name == update_data["name"],
+            Ministry.id != ministry_id,
+        ).first()
+
+        if existing_ministry:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Ministry name already exists",
+            )
+
+    for field, value in update_data.items():
+        setattr(ministry, field, value)
+
+    db.commit()
+    db.refresh(ministry)
+
+    return ministry
+
+@app.post(
+    "/ministries/{ministry_id}/members",
+    response_model=MinistryMemberResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_ministry_member(
+    ministry_id: int,
+    member_data: MinistryMemberCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ministry = db.query(Ministry).filter(
+        Ministry.id == ministry_id
+    ).first()
+
+    if ministry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ministry not found",
+        )
+
+    check_ministry_access(ministry, current_user)
+
+    person = db.query(Person).filter(
+        Person.id == member_data.person_id
+    ).first()
+
+    if person is None or person.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Active person not found",
+        )
+
+    existing_member = db.query(MinistryMember).filter(
+        MinistryMember.ministry_id == ministry_id,
+        MinistryMember.person_id == member_data.person_id,
+    ).first()
+
+    if existing_member:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Person is already a member of this ministry",
+        )
+
+    new_member = MinistryMember(
+        ministry_id=ministry_id,
+        person_id=member_data.person_id,
+        ministry_role=member_data.ministry_role,
+        is_active=True,
+    )
+
+    db.add(new_member)
+    db.commit()
+    db.refresh(new_member)
+
+    return new_member
+
+@app.get(
+    "/ministries/{ministry_id}/members",
+    response_model=list[MinistryMemberResponse],
+)
+def get_ministry_members(
+    ministry_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ministry = db.query(Ministry).filter(
+        Ministry.id == ministry_id
+    ).first()
+
+    if ministry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ministry not found",
+        )
+
+    check_ministry_access(ministry, current_user)
+
+    return db.query(MinistryMember).filter(
+        MinistryMember.ministry_id == ministry_id
+    ).all()
+
+@app.patch(
+    "/ministries/{ministry_id}/members/{person_id}",
+    response_model=MinistryMemberResponse,
+)
+def update_ministry_member(
+    ministry_id: int,
+    person_id: int,
+    member_data: MinistryMemberUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ministry = db.query(Ministry).filter(
+        Ministry.id == ministry_id
+    ).first()
+
+    if ministry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ministry not found",
+        )
+
+    check_ministry_access(ministry, current_user)
+
+    member = db.query(MinistryMember).filter(
+        MinistryMember.ministry_id == ministry_id,
+        MinistryMember.person_id == person_id,
+    ).first()
+
+    if member is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ministry member not found",
+        )
+
+    update_data = member_data.model_dump(exclude_unset=True)
+
+    if not update_data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No update data provided",
+        )
+
+    if any(value is None for value in update_data.values()):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Update fields cannot be null",
+        )
+
+    for field, value in update_data.items():
+        setattr(member, field, value)
+
+    db.commit()
+    db.refresh(member)
+
+    return member
+
+
+# ==========================================
+# POLL MANAGEMENT
+# ==========================================
+
+
+@app.post(
+    "/ministries/{ministry_id}/polls",
+    response_model=PollDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_poll(
+    ministry_id: int,
+    poll_data: PollCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ministry = db.query(Ministry).filter(
+        Ministry.id == ministry_id
+    ).first()
+
+    if ministry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ministry not found",
+        )
+
+    check_ministry_access(ministry, current_user)
+
+    # Prevent duplicate option labels.
+    normalized_options = [
+        option.strip() for option in poll_data.options
+    ]
+
+    if any(not option for option in normalized_options):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Poll options cannot be empty",
+        )
+
+    if len(set(option.lower() for option in normalized_options)) != len(normalized_options):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Poll options must be unique",
+        )
+
+    # Create the poll.
+    new_poll = Poll(
+        ministry_id=ministry_id,
+        question=poll_data.question,
+        status="open",
+        created_by=current_user.id,
+    )
+
+    db.add(new_poll)
+    db.flush()
+
+    # Create the poll options.
+    new_options = []
+
+    for index, label in enumerate(normalized_options):
+        option = PollOption(
+            poll_id=new_poll.id,
+            label=label,
+            sort_order=index + 1,
+        )
+        new_options.append(option)
+
+    db.add_all(new_options)
+
+    # Get all active members of this ministry.
+    active_members = db.query(MinistryMember).join(
+        Person,
+        MinistryMember.person_id == Person.id,
+    ).filter(
+        MinistryMember.ministry_id == ministry_id,
+        MinistryMember.is_active == True,
+        Person.status == "active",
+    ).all()
+
+    # Save a snapshot of the poll recipients.
+    recipients = [
+        PollRecipient(
+            poll_id=new_poll.id,
+            person_id=member.person_id,
+        )
+        for member in active_members
+    ]
+
+    db.add_all(recipients)
+
+    db.commit()
+    db.refresh(new_poll)
+
+    return {
+        "id": new_poll.id,
+        "ministry_id": new_poll.ministry_id,
+        "question": new_poll.question,
+        "status": new_poll.status,
+        "created_by": new_poll.created_by,
+        "created_at": new_poll.created_at,
+        "options": new_options,
+    }
+
+
+@app.get(
+    "/ministries/{ministry_id}/polls",
+    response_model=list[PollResponse],
+)
+def get_ministry_polls(
+    ministry_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ministry = db.query(Ministry).filter(
+        Ministry.id == ministry_id
+    ).first()
+
+    if ministry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ministry not found",
+        )
+
+    check_ministry_access(ministry, current_user)
+
+    return db.query(Poll).filter(
+        Poll.ministry_id == ministry_id
+    ).order_by(Poll.id.desc()).all()
+
+
+@app.get(
+    "/polls/{poll_id}",
+    response_model=PollDetailResponse,
+)
+def get_poll(
+    poll_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    poll = db.query(Poll).filter(
+        Poll.id == poll_id
+    ).first()
+
+    if poll is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Poll not found",
+        )
+
+    ministry = db.query(Ministry).filter(
+        Ministry.id == poll.ministry_id
+    ).first()
+
+    check_ministry_access(ministry, current_user)
+
+    options = db.query(PollOption).filter(
+        PollOption.poll_id == poll_id
+    ).order_by(PollOption.sort_order).all()
+
+    return {
+        "id": poll.id,
+        "ministry_id": poll.ministry_id,
+        "question": poll.question,
+        "status": poll.status,
+        "created_by": poll.created_by,
+        "created_at": poll.created_at,
+        "options": options,
+    }
+
+
+@app.patch("/polls/{poll_id}/close", response_model=PollResponse)
+def close_poll(
+    poll_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    poll = db.query(Poll).filter(
+        Poll.id == poll_id
+    ).first()
+
+    if poll is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Poll not found",
+        )
+
+    ministry = db.query(Ministry).filter(
+        Ministry.id == poll.ministry_id
+    ).first()
+
+    check_ministry_access(ministry, current_user)
+
+    if poll.status == "closed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Poll is already closed",
+        )
+
+    poll.status = "closed"
+
+    db.commit()
+    db.refresh(poll)
+
+    return poll
