@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPBearer
 from jwt.exceptions import InvalidTokenError
 from pwdlib import PasswordHash
 from sqlalchemy.orm import Session
@@ -51,11 +51,11 @@ def decode_access_token(token: str) -> dict:
         algorithms=[settings.algorithm]
     )
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
+oauth2_scheme = HTTPBearer()
 
 
 def get_current_user(
-    token: str = Depends(oauth2_scheme),
+    credentials = Depends(oauth2_scheme),
     db: Session = Depends(get_db)
 ) -> User:
 
@@ -66,7 +66,7 @@ def get_current_user(
     )
 
     try:
-        payload = decode_access_token(token)
+        payload = decode_access_token(credentials.credentials)
         user_id = payload.get("sub")
 
         if user_id is None:
