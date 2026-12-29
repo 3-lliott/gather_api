@@ -163,17 +163,15 @@ def test_admin_can_update_ministry(client, admin_token, ministry):
     assert response.json()["name"] == "Updated Choir"
 
 
-def test_leader_can_update_own_ministry(client, leader_token, ministry):
+def test_leader_cannot_update_own_ministry(client, leader_token, ministry):
     response = client.patch(
         f"/ministries/{ministry.id}",
         headers={"Authorization": f"Bearer {leader_token}"},
         json={"description": "Updated description"},
     )
 
-    assert response.status_code == 200
-    assert response.json()["description"] == "Updated description"
-
-
+    assert response.status_code == 403
+    assert response.json()["error"]["message"] == "Only administrators can update ministries"
 def test_leader_cannot_update_another_ministry(
     client,
     leader_token,
