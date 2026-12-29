@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from gather_api.auth import (
     create_access_token,
@@ -88,8 +89,8 @@ def check_ministry_access(
 app = FastAPI()
 
 
-@app.exception_handler(HTTPException)
-async def http_exception_handler(request: Request, exc: HTTPException):
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     error_code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
     return JSONResponse(
         status_code=exc.status_code,
