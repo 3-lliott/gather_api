@@ -19,4 +19,4 @@ COPY . .
 RUN uv sync --frozen --no-dev
 
 # Start the API
-CMD ["sh", "-c", "uv run --no-sync uvicorn gather_api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "uv run --no-sync alembic upgrade head && uv run --no-sync uvicorn gather_api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
