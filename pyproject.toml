@@ -1,3 +1,4 @@
+
 [project]
 name = "gather-api"
 version = "0.1.0"
@@ -17,7 +18,8 @@ dependencies = [
     "uvicorn[standard]>=0.58.0",
 ]
 
-
+[project.scripts]
+gather = "gather_api.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
