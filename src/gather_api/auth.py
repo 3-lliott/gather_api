@@ -1,15 +1,14 @@
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt
-from pwdlib import PasswordHash
-
-from gather_api.config import settings
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy.orm import Session
 from jwt.exceptions import InvalidTokenError
+from pwdlib import PasswordHash
+from sqlalchemy.orm import Session
 
+from gather_api.config import settings
 from gather_api.database import get_db
 from gather_api.models import User
 
@@ -35,7 +34,7 @@ def create_access_token(
             minutes=settings.access_token_expire_minutes
         )
 
-    expire = datetime.now(timezone.utc) + expires_delta
+    expire = datetime.now(UTC) + expires_delta
     to_encode.update({"exp": expire})
 
     return jwt.encode(

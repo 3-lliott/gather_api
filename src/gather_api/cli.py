@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from gather_api.auth import hash_password
 from gather_api.database import SessionLocal
-from gather_api.models import User, Person, Ministry, MinistryMember
+from gather_api.models import Ministry, MinistryMember, Person, User
 
 
 def seed_database():

@@ -1,50 +1,49 @@
 
-from fastapi import FastAPI, Depends, HTTPException, status, Query
+import re
+from datetime import UTC, datetime
+
+from fastapi import Depends, FastAPI, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-import re
-
 from gather_api.auth import (
-    hash_password,
-    verify_password,
     create_access_token,
     get_current_user,
+    hash_password,
+    verify_password,
 )
-from pydantic import BaseModel, Field
 from gather_api.database import get_db
 from gather_api.models import (
-    User,
-    Person,
     Ministry,
     MinistryMember,
+    Person,
     Poll,
     PollOption,
     PollRecipient,
-    PollResponse as PollResponseModel,
+    User,
 )
+from gather_api.models import PollResponse as PollResponseModel
 from gather_api.schemas import (
-    UserCreate,
-    UserResponse,
     LoginRequest,
-    TokenResponse,
+    MinistryCreate,
+    MinistryMemberCreate,
+    MinistryMemberResponse,
+    MinistryMemberUpdate,
+    MinistryResponse,
+    MinistryUpdate,
     PersonCreate,
     PersonResponse,
     PersonUpdate,
-    MinistryCreate,
-    MinistryUpdate,
-    MinistryResponse,
-    MinistryMemberCreate,
-    MinistryMemberUpdate,
-    MinistryMemberResponse,
-    PollCreate,
-    PollResponse,
-    PollDetailResponse,
     PollAnswerCreate,
+    PollCreate,
+    PollDetailResponse,
     PollOptionResult,
+    PollResponse,
     PollResultsResponse,
+    TokenResponse,
+    UserCreate,
+    UserResponse,
 )
 
-from datetime import datetime, timezone
 
 class InvalidPhoneNumber(Exception):
     """Raised when a phone number is invalid."""
@@ -688,7 +687,7 @@ def create_poll(
             detail="Poll options cannot be empty",
         )
 
-    if len(set(option.lower() for option in normalized_options)) != len(normalized_options):
+    if len({option.lower() for option in normalized_options}) != len(normalized_options):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Poll options must be unique",
@@ -915,7 +914,7 @@ def submit_poll_response(
 
     if existing_response:
         existing_response.option_id = response.option_id
-        existing_response.responded_at = datetime.now(timezone.utc)
+        existing_response.responded_at = datetime.now(UTC)
         message = "Response updated successfully"
     else:
         new_response = PollResponseModel(
