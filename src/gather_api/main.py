@@ -2,7 +2,11 @@
 import re
 from datetime import UTC, datetime
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from http import HTTPStatus
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from gather_api.auth import (
@@ -82,6 +86,32 @@ def check_ministry_access(
     )
 
 app = FastAPI()
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    error_code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": error_code, "message": str(exc.detail)}},
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+):
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "error": {
+                "code": "validation_error",
+                "message": "Request validation failed",
+            }
+        },
+    )
 
 
 @app.get("/health")
@@ -456,7 +486,11 @@ def update_ministry(
             detail="Ministry not found",
         )
 
-    check_ministry_access(ministry, current_user)
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators can update ministries",
+        )
 
     update_data = ministry_data.model_dump(exclude_unset=True)
 
@@ -648,6 +682,51 @@ def update_ministry_member(
     return member
 
 
+@app.delete(
+    "/ministries/{ministry_id}/members/{person_id}",
+    response_model=MinistryMemberResponse,
+)
+def remove_ministry_member(
+    ministry_id: int,
+    person_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ministry = db.query(Ministry).filter(
+        Ministry.id == ministry_id
+    ).first()
+
+    if ministry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ministry not found",
+        )
+
+    check_ministry_access(ministry, current_user)
+
+    member = db.query(MinistryMember).filter(
+        MinistryMember.ministry_id == ministry_id,
+        MinistryMember.person_id == person_id,
+    ).first()
+
+    if member is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ministry member not found",
+        )
+
+    if not member.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ministry membership is already inactive",
+        )
+
+    member.is_active = False
+    db.commit()
+    db.refresh(member)
+    return member
+
+
 # ==========================================
 # POLL MANAGEMENT
 # ==========================================
@@ -818,7 +897,7 @@ def get_poll(
     }
 
 
-@app.patch("/polls/{poll_id}/close", response_model=PollResponse)
+@app.post("/polls/{poll_id}/close", response_model=PollResponse)
 def close_poll(
     poll_id: int,
     db: Session = Depends(get_db),
