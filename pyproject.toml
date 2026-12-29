@@ -33,3 +33,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.8",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"src/gather_api/auth.py" = ["B008"]
+"src/gather_api/main.py" = ["B008"]
