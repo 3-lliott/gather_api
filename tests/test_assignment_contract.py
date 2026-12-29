@@ -1,7 +1,7 @@
-def test_http_errors_use_standard_error_shape(client, admin_token):
+def test_http_errors_use_standard_error_shape(client, leader_token):
     response = client.get(
         "/people/9999",
-        headers={"Authorization": f"Bearer {admin_token}"},
+        headers={"Authorization": f"Bearer {leader_token}"},
     )
 
     assert response.status_code == 403
