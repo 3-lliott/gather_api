@@ -2,7 +2,7 @@
 [project]
 name = "gather-api"
 version = "0.1.0"
-description = "Add your description here"
+description = "REST API for managing church ministries, volunteers, and polls"
 readme = "README.md"
 authors = [
     { name = "Elliot Udoh", email = "elliotudoh5@gmail.com" }
