@@ -317,7 +317,7 @@ def test_leader_can_close_poll(
     leader_token,
     poll,
 ):
-    response = client.patch(
+    response = client.post(
         f"/polls/{poll.id}/close",
         headers={"Authorization": f"Bearer {leader_token}"},
     )
@@ -331,7 +331,7 @@ def test_admin_can_close_poll(
     admin_token,
     poll,
 ):
-    response = client.patch(
+    response = client.post(
         f"/polls/{poll.id}/close",
         headers={"Authorization": f"Bearer {admin_token}"},
     )
@@ -359,7 +359,7 @@ def test_leader_cannot_close_another_ministrys_poll(
     db_session.commit()
     db_session.refresh(other_poll)
 
-    response = client.patch(
+    response = client.post(
         f"/polls/{other_poll.id}/close",
         headers={"Authorization": f"Bearer {leader_token}"},
     )
@@ -374,7 +374,7 @@ def test_closing_already_closed_poll(
 ):
     poll.status = "closed"
 
-    response = client.patch(
+    response = client.post(
         f"/polls/{poll.id}/close",
         headers={"Authorization": f"Bearer {leader_token}"},
     )
@@ -383,6 +383,6 @@ def test_closing_already_closed_poll(
 
 
 def test_close_poll_requires_authentication(client, poll):
-    response = client.patch(f"/polls/{poll.id}/close")
+    response = client.post(f"/polls/{poll.id}/close")
 
     assert response.status_code == 401
